@@ -1,0 +1,52 @@
+# Rebuilds the lamps' menu from https://pomodori-menu.github.io every 30 minutes and publishes this repo as the
+# update site (firmware.bin, version.txt, menu.bin, menu.txt). The lamps fetch menu.bin when they are online.
+name: site
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  actions: write
+concurrency:
+  group: site
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the menu from the restaurant website
+        run: python tools/gen_menu.py --no-header --bin menu.new.bin --txt menu.new.txt
+      - name: Commit it if the website changed
+        run: |
+          if ! cmp -s menu.new.txt menu.txt; then
+            mv menu.new.bin menu.bin
+            mv menu.new.txt menu.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add menu.bin menu.txt
+            git commit -m "Menu $(cat menu.txt)"
+            git push
+          fi
+          rm -f menu.new.bin menu.new.txt
+      - name: Keep the schedule alive (GitHub pauses schedules after 60 days without commits)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/${{ github.repository }}/actions/workflows/site.yml/enable" || true
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deploy
+        uses: actions/deploy-pages@v4
